@@ -87,7 +87,7 @@ center = Alignment(horizontal="center", vertical="top", wrap_text=True)
 UNLOCKED = Protection(locked=False)
 
 FMT = {"currency": '$#,##0;($#,##0);"-"', "pct": "0.0%", "count": "#,##0", "count1": "#,##0.0",
-       "months": "0.0", "ratio2": "0.00"}
+       "months": "0.0", "ratio2": "0.00", "years": "0.0#", "text": "@"}
 
 
 def rows_for(text: str, chars: float) -> int:
@@ -176,8 +176,10 @@ def name(wb, nm, sheet, ref):
 ENTRY = {
     9:  ("input", "count", "Territories", "Sales territories funded last year, filled or open; a territory is a slot in your coverage design, not a person.", "Territory plan or sales operations", "count"),
     11: ("calc", "currency", "Deal_Size", "Average revenue per closed contract. Enter it directly, or leave blank and the model divides revenue by contracts (lines below).", "Finance: revenue ÷ contracts, or CRM closed-won report", "currency"),
-    12: ("component", "count", None, "Contracts closed in the year.", "Billing or contract system", "divisor"),
-    13: ("component", "currency", None, "Revenue recognized from those contracts.", "Income statement", "currency"),
+    12: ("component", "count", None, "Contracts closed in the period stated in row 64, in the channel stated in row 65.",
+         "Billing or contract system, for the period and channel in rows 64–65", "divisor"),
+    13: ("component", "currency", None, "Revenue recognized from those contracts, same period and channel.",
+         "Income statement, for the period and channel in rows 64–65", "currency"),
     15: ("calc", "currency", "Loaded_Salary", "Fully loaded cost of one salesperson per year. Enter it directly, or leave blank and the model computes salary × (1 + load rate).", "Payroll and benefits ledger, quota-carrying roles only", "currency"),
     16: ("component", "currency", None, "Average base salary of a quota-carrying salesperson.", "Payroll register", "currency"),
     17: ("component", "pct", None, "Benefits and payroll taxes as a share of base salary, e.g. 0.23.", "Benefits ledger ÷ base payroll", "pct"),
@@ -213,6 +215,20 @@ ENTRY = {
     59: ("ratio", "pct", "Cost_Of_Revenue_Pct", "Cost of revenue as a share of revenue, e.g. 0.13.", "Income statement: cost of revenue ÷ revenue", "pct"),
     60: ("ratio", "pct", "RnD_Pct", "Research and development as a share of revenue.", "Income statement: R&D ÷ revenue", "pct"),
     61: ("ratio", "pct", "GnA_Pct", "General and administrative as a share of revenue.", "Income statement: G&A ÷ revenue", "pct"),
+    # Scope of the company figures (modern addition; canonical/FOUNDATION.md section 3, confirmed by Scott 2026-10-27).
+    # Read only by the model checks on 2) Performance breakdown; no result of the model reads them.
+    64: ("scope", "years", "Period_Years", "Years covered by the contracts and revenue in rows 12–13 (1 for one year, 3 for three). "
+         "The model's figures are per year, so the checks divide the company's figures by this. All other entries are per year.",
+         "The period of the billing and income statement figures you used", "years"),
+    65: ("scope", "text", "Channel", "The sales channel those contracts and revenue come from. They must come only from the channel "
+         "analyzed here: exclude contracts and revenue from other channels' territories.",
+         "Sales operations: the channel whose territories are entered in row 9", "text"),
+}
+SCOPE_LABEL = {
+    64: ("Period covered by the company figures",
+         'The original asks for figures for "last year" (Data entry, rows 9 and 12); this entry states the period they cover.'),
+    65: ("Sales channel of the company figures",
+         "No counterpart in the original. Scott, 2026-10-27: contracts and revenue must come only from the channel analyzed."),
 }
 def _components(rng: str, body: str) -> str:
     """The original calculation from component lines: blank if no line is entered, "Incomplete" if some are
@@ -238,7 +254,7 @@ REQUIRED = [  # (name, label) every value the engine reads from this sheet; used
 ]
 ORIG_INPUT_COL = {9: "F", 11: "F", 28: "F", 31: "F", 33: "F", 35: "F", 37: "F"}   # original typed these in F
 DETAIL_GROUPS = [(12, 13), (16, 17), (20, 26), (42, 46), (49, 56)]
-UNIT_LABEL = {"currency": "$", "pct": "%", "count": "count", "months": "months"}
+UNIT_LABEL = {"currency": "$", "pct": "%", "count": "count", "months": "months", "years": "years", "text": "text"}
 ENTRY_RATIO_LABEL = {59: ("Cost of revenue", O_IA, "C30"), 60: ("R&D", O_IA, "C31"), 61: ("G&A (other)", O_IA, "C32")}
 
 
@@ -258,16 +274,18 @@ def build_entry(ws, wb, dvs):
                   "model uses. Where a line can be entered or calculated, a figure typed in the yellow cell is used; otherwise the "
                   "calculation from the lines beneath it is used. A blank is treated as missing, never as zero: enter 0 where an amount "
                   "is truly zero. Results that depend on a missing value show Incomplete; a scenario that pushes a close rate above 100% "
-                  "or a cycle to zero shows Invalid. Deal size, transactions, revenue and salary are checked against the company's own "
-                  "figures on 2) Performance breakdown (Model checks).", f_small, border=None)
-    ws.row_dimensions[5].height = 38
+                  "or a cycle to zero shows Invalid. The company's own figures (contracts, revenue, and any line entered both directly and "
+                  "from its components) are checked against the model on 2) Performance breakdown (Model checks); rows 64–65 state "
+                  "the period and channel those figures cover.", f_small, border=None)
+    ws.row_dimensions[5].height = 50
     for col, h in zip("BCDEFGH", ["Data element", "Description", "Unit", "Entry", "Calculated", "Value used", "Where to find it"]):
         put(ws, f"{col}7", h, f_head, fill_head, align=center)
     ws.freeze_panes = "C8"
 
     # section rows from the original (B8, B30, B38) and the new ratios section
     for r, text in [(8, otext(O_DE, "B8")), (30, otext(O_DE, "B30")), (38, otext(O_DE, "B38")),
-                    (58, "Operating expense ratios (used on 3) Impact Analysis)")]:
+                    (58, "Operating expense ratios (used on 3) Impact Analysis)"),
+                    (63, "Scope of the company figures (read only by the model checks on 2) Performance breakdown)")]:
         ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=8)
         put(ws, f"B{r}", text, f_bold, fill_section)
 
@@ -282,7 +300,13 @@ def build_entry(ws, wb, dvs):
             put(ws, f"H{r}", where, f_small)
             cmap(O_DE, f"F{r}", DE, f"F{r}", "formula")
             continue
-        if kind == "ratio":
+        if kind == "scope":
+            label, orig_note = SCOPE_LABEL[r]
+            desc = definition
+            put(ws, f"B{r}", label)
+            put(ws, f"C{r}", definition, f_small)
+            ws.row_dimensions[r].height = max(15, 12.5 * rows_for(definition, 95))
+        elif kind == "ratio":
             label, osheet, ocell = ENTRY_RATIO_LABEL[r]
             desc = otext(O_IA, {"C30": "B30", "C31": "B31", "C32": "B32"}[ocell]) + ". " + definition
             put(ws, f"B{r}", label)
@@ -308,12 +332,12 @@ def build_entry(ws, wb, dvs):
                 cmap(O_DE, f"F{r}", DE, f"F{r}", "formula")
             else:                               # the original typed deal size beside its components
                 cmap(O_DE, f"F{r}", DE, f"E{r}", "input")
-        elif kind in ("input", "ratio"):
+        elif kind in ("input", "ratio", "scope"):
             put(ws, f"F{r}", None, f_body, fill_calc)
             put(ws, f"G{r}", f'=IF(E{r}="","",E{r})', f_bold, fill_used, FMT[unit], align=right)
             if kind == "input":
                 cmap(O_DE, f"{ORIG_INPUT_COL[r]}{r}", DE, f"E{r}", "input")
-            else:
+            elif kind == "ratio":
                 cmap(*ENTRY_RATIO_LABEL[r][1:], DE, f"E{r}", "input")
         else:
             put(ws, f"F{r}", None, border=box)
@@ -321,9 +345,11 @@ def build_entry(ws, wb, dvs):
             cmap(O_DE, f"E{r}", DE, f"E{r}", "input")
         if nm:
             name(wb, nm, DE, f"G{r}")
-        manifest["inputs"].append(dict(sheet=DE, cell=f"E{r}", id=(nm or f"entry_{r}").lower(),
-                                       label=(label or desc), unit=unit, definition=definition, where=where,
-                                       original_text=desc or label))
+        rec = dict(sheet=DE, cell=f"E{r}", id=(nm or f"entry_{r}").lower(), label=(label or desc), unit=unit,
+                   definition=definition, where=where, original_text=desc or label)
+        if kind == "scope":
+            rec.update(original_text=orig_note, drives="checks")   # read only by the model checks; no result reads it
+        manifest["inputs"].append(rec)
     ws.merge_cells("B6:H6")
     missing = "&".join(f'IF(ISNUMBER({n}),"","; {lab}")' for n, lab in REQUIRED)
     names = ",".join(n for n, _ in REQUIRED)
@@ -331,7 +357,7 @@ def build_entry(ws, wb, dvs):
                   f'"Status: INCOMPLETE. No value for: "&MID({missing},3,2000)&". Results that depend on these show Incomplete.")',
         f_bold, border=None)
     ws.row_dimensions[6].height = 28
-    mark_incomplete(ws, "F8:G61", "B6")
+    mark_incomplete(ws, "F8:G65", "B6")
     # the original typed the engine salary into the engine (Performance breakdown C11); here it is the direct entry
     cmap(O_PB, "C11", DE, "E15", "input")
     for a, b in DETAIL_GROUPS:
@@ -463,39 +489,66 @@ def build_pb(ws, wb, dvs):
 
 # The model asks for some quantities twice: once as an input to the mechanics, once as a fact the company knows.
 # The second is a constraint the first must satisfy (canonical/FOUNDATION.md section 3). Shown, never resolved; no result changes.
-CHECKS = [  # row, label, model side, fact side, unit, what a difference points to
-    (31, "Deal size", "=Deal_Size", f"'{DE}'!F11", "currency",
+# Two kinds of pair:
+#   "fact":  the baseline mechanics (per year) vs the company's own figure for the period ÷ years covered (entry row 64);
+#   "built": the value the model uses vs the same line built from its component lines on the entry sheet. When the
+#            direct entry is blank the model uses the built figure itself, so there is nothing to compare: "From lines".
+CHECKS = [  # row, kind, label, model side, other side, entry row, unit, what a difference points to
+    (31, "built", "Deal size", "=Deal_Size", f"'{DE}'!F11", 11, "currency",
      "Deal size used vs revenue ÷ contracts (entry sheet, rows 11–13). If they differ: the deal size entered, or the contracts and revenue figures."),
-    (32, "Transactions per year", "=C22*C9", f"'{DE}'!E12", "count1",
-     "Baseline transactions (row 22 × territories) vs contracts last year. If they differ: territories, opportunities manageable at once, cycle or close rate."),
-    (33, "Revenue", "=C25", f"'{DE}'!E13", "currency",
-     "Baseline revenue (row 25) vs revenue last year. If transactions agree and revenue does not: deal size."),
-    (34, "Fully loaded salary", "=Loaded_Salary", f"'{DE}'!F15", "currency",
+    (32, "fact", "Transactions per year", "=C22*C9", f"'{DE}'!E12", None, "count1",
+     "Baseline transactions (row 22 × territories) vs contracts ÷ years covered (entry sheet, rows 12 and 64). "
+     "If they differ: territories, opportunities manageable at once, cycle or close rate."),
+    (33, "fact", "Revenue per year", "=C25", f"'{DE}'!E13", None, "currency",
+     "Baseline revenue (row 25) vs revenue ÷ years covered (entry sheet, rows 13 and 64). If transactions agree and revenue does not: deal size."),
+    (34, "built", "Fully loaded salary", "=Loaded_Salary", f"'{DE}'!F15", 15, "currency",
      "Salary used by the calculations vs base salary × (1 + load rate) (entry sheet, rows 15–17). If they differ: the salary entered, or its components."),
+    (35, "built", "Travel per salesperson", "=Travel_Per_Salesperson", f"'{DE}'!F19", 19, "currency",
+     "Travel used vs travel built from the trip lines (entry sheet, rows 19–26). If they differ: the figure entered, or the trip lines."),
+    (36, "built", "Sales overhead", "=Sales_Overhead", f"'{DE}'!F41", 41, "currency",
+     "Sales overhead used vs the sum of its lines (entry sheet, rows 41–46). If they differ: the figure entered, or the lines."),
+    (37, "built", "Marketing", "=Marketing", f"'{DE}'!F48", 48, "currency",
+     "Marketing used vs the sum of its lines (entry sheet, rows 48–56). If they differ: the figure entered, or the lines."),
 ]
+CHECK_LAST = CHECKS[-1][0]
 
 
 def build_checks(ws):
-    put(ws, "B30", "Model checks: does the baseline reproduce what the company knows about last year?", f_bold, fill_section)
+    put(ws, "B30", "Model checks: does the baseline reproduce what the company knows about the period?", f_bold, fill_section)
     for col, h in zip(["C", "E", "F", "G", "H", "L"], ["Model", "Company figure", "Difference", "Difference %", "Check", "What a difference points to"]):
         put(ws, f"{col}30", h, f_bold, fill_section, align=center)
     ws.row_dimensions[30].height = 28
-    for r, label, model, fact, unit, rule in CHECKS:
+    for r, kind, label, model, other, entry_row, unit, rule in CHECKS:
         put(ws, f"B{r}", label)
         put(ws, f"C{r}", guard(model), f_body, fill_calc, FMT[unit], align=right)
-        put(ws, f"E{r}", f'=IF(ISNUMBER({fact}),{fact},"")', f_body, fill_calc, FMT[unit], align=right)
+        if kind == "fact":
+            put(ws, f"E{r}", f'=IF(AND(ISNUMBER({other}),ISNUMBER(Period_Years)),{other}/Period_Years,"")', f_body, fill_calc, FMT[unit], align=right)
+            verdict = (f'IF(NOT(ISNUMBER({other})),"No figure",IF(NOT(ISNUMBER(Period_Years)),"No period",'
+                       f'IF(ROUND(C{r},0)=ROUND(E{r},0),"Agrees","Differs")))')
+        else:
+            put(ws, f"E{r}", f'=IF(ISNUMBER({other}),{other},"")', f_body, fill_calc, FMT[unit], align=right)
+            verdict = (f'IF(\'{DE}\'!E{entry_row}="","From lines",IF(NOT(ISNUMBER(E{r})),"No lines",'
+                       f'IF(ROUND(C{r},0)=ROUND(E{r},0),"Agrees","Differs")))')
         put(ws, f"F{r}", f'=IF(AND(ISNUMBER(C{r}),ISNUMBER(E{r})),C{r}-E{r},"")', f_body, fill_calc, FMT[unit], align=right)
         put(ws, f"G{r}", f'=IF(AND(ISNUMBER(C{r}),ISNUMBER(E{r})),IF(E{r}=0,"n/a",(C{r}-E{r})/E{r}),"")', f_body, fill_calc, FMT["pct"], align=right)
-        put(ws, f"H{r}", f'=IF(NOT(ISNUMBER(C{r})),C{r},IF(NOT(ISNUMBER(E{r})),"No figure",IF(ROUND(C{r},0)=ROUND(E{r},0),"Agrees","Differs")))',
-            f_bold, fill_calc, align=center)
+        put(ws, f"H{r}", f'=IF(NOT(ISNUMBER(C{r})),C{r},{verdict})', f_bold, fill_calc, align=center)
         put(ws, f"L{r}", rule, f_small)
         ws.row_dimensions[r].height = max(15, 12.5 * rows_for(rule, 70))
-    ws.merge_cells("B35:L35")
-    put(ws, "B35", "These checks use figures the model already asks for. They change no result: a difference is a question about the data, "
-                   "and the equations show which assumption to question.", f_small, border=None)
-    ws.conditional_formatting.add("H31:H34", CellIsRule(operator="equal", formula=['"Differs"'], fill=fill_differs, font=f_bold))
-    ws.conditional_formatting.add("H31:H34", CellIsRule(operator="equal", formula=['"Agrees"'], fill=fill_total, font=f_bold))
-    mark_incomplete(ws, "C31:H34", "B4")
+    scope = CHECK_LAST + 1
+    ws.merge_cells(f"B{scope}:L{scope}")
+    put(ws, f"B{scope}", '="Company figures in rows 32–33: "&IF(ISNUMBER(Period_Years),Period_Years&" year(s), divided by "&Period_Years'
+                         '&" to compare with the model\'s one-year figures","period not stated (1) Data entry, row 64)")'
+                         '&"; channel: "&IF(Channel="","not stated (1) Data entry, row 65)",Channel)&"."', f_small, border=None)
+    note = scope + 1
+    ws.merge_cells(f"B{note}:L{note}")
+    put(ws, f"B{note}", "These checks use figures the model already asks for. They change no result: a difference is a question about the data, "
+                        "and the equations show which assumption to question. \"From lines\": no figure was entered directly, so the model "
+                        "uses the figure built from the lines and there is nothing to compare.", f_small, border=None)
+    ws.row_dimensions[note].height = 26
+    rng = f"H31:H{CHECK_LAST}"
+    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"Differs"'], fill=fill_differs, font=f_bold))
+    ws.conditional_formatting.add(rng, CellIsRule(operator="equal", formula=['"Agrees"'], fill=fill_total, font=f_bold))
+    mark_incomplete(ws, f"C31:H{CHECK_LAST}", "B4")
 
 
 # ---------------------------------------------------------------- 3) Impact Analysis
@@ -785,6 +838,10 @@ def build():
                                       error="Enter months, zero or more.", errorTitle="Months"),
             "divisor": DataValidation(type="whole", operator="greaterThanOrEqual", formula1="1", allow_blank=True,
                                       error="Enter a whole number of at least 1 (deal size divides revenue by it).", errorTitle="Count"),
+            "years": DataValidation(type="decimal", operator="greaterThan", formula1="0", allow_blank=True,
+                                    error="Enter the years covered, greater than zero (1 for one year).", errorTitle="Years"),
+            "text": DataValidation(type="textLength", operator="between", formula1="0", formula2="100", allow_blank=True,
+                                   error="Enter a name of up to 100 characters.", errorTitle="Channel"),
         }
         for v in d.values():
             ws.add_data_validation(v)

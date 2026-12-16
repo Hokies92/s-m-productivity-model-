@@ -35,8 +35,8 @@
    "id": "entry_12",
    "label": "Number of contracts last year",
    "unit": "count",
-   "definition": "Contracts closed in the year.",
-   "where": "Billing or contract system",
+   "definition": "Contracts closed in the period stated in row 64, in the channel stated in row 65.",
+   "where": "Billing or contract system, for the period and channel in rows 64\u201365",
    "original_text": "Number of contracts last year"
   },
   {
@@ -45,8 +45,8 @@
    "id": "entry_13",
    "label": "Revenue from those contract",
    "unit": "currency",
-   "definition": "Revenue recognized from those contracts.",
-   "where": "Income statement",
+   "definition": "Revenue recognized from those contracts, same period and channel.",
+   "where": "Income statement, for the period and channel in rows 64\u201365",
    "original_text": "Revenue from those contract"
   },
   {
@@ -388,6 +388,28 @@
    "definition": "General and administrative as a share of revenue.",
    "where": "Income statement: G&A \u00f7 revenue",
    "original_text": "G&A (other). General and administrative as a share of revenue."
+  },
+  {
+   "sheet": "1) Data entry",
+   "cell": "E64",
+   "id": "period_years",
+   "label": "Period covered by the company figures",
+   "unit": "years",
+   "definition": "Years covered by the contracts and revenue in rows 12\u201313 (1 for one year, 3 for three). The model's figures are per year, so the checks divide the company's figures by this. All other entries are per year.",
+   "where": "The period of the billing and income statement figures you used",
+   "original_text": "The original asks for figures for \"last year\" (Data entry, rows 9 and 12); this entry states the period they cover.",
+   "drives": "checks"
+  },
+  {
+   "sheet": "1) Data entry",
+   "cell": "E65",
+   "id": "channel",
+   "label": "Sales channel of the company figures",
+   "unit": "text",
+   "definition": "The sales channel those contracts and revenue come from. They must come only from the channel analyzed here: exclude contracts and revenue from other channels' territories.",
+   "where": "Sales operations: the channel whose territories are entered in row 9",
+   "original_text": "No counterpart in the original. Scott, 2026-10-27: contracts and revenue must come only from the channel analyzed.",
+   "drives": "checks"
   }
  ],
  "cell_map": [
