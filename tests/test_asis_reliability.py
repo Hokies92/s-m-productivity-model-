@@ -7,14 +7,17 @@ What is tested, each after recalculation in LibreOffice:
   2. Partial component lines: one blank component line (with no direct entry) makes the line "Incomplete", not a smaller total.
   3. Zeros: an entered 0 is a value; nothing becomes "Incomplete".
   4. Total sales overhead and marketing (original F39) is a calculated total only: no entry cell, no "value used".
-  5. Every editable cell is a listed input and drives at least one result in the mode it governs.
+  5. Every editable cell is a listed input and drives at least one result in the mode it governs; the two scope entries
+     (period and channel), declared in the manifest as driving the checks only, drive the model checks.
   6. Protection survives recalculation: sheets protected without password, inputs unlocked, formulas locked.
   7. Bounds: a scenario that pushes a close rate above 100% or a cycle to zero shows Invalid through operating income,
      and nothing else changes.
   9. Compare: the drivers each scenario changed beside a bridge of its effect on operating income that balances;
      a saved run (pasted values) compared with the current one.
   8. Model checks: deal size, transactions, revenue and salary are shown beside the company's own figures, with the
-     difference; they agree when the data agrees and change no result.
+     difference; they agree when the data agrees and change no result. Contracts and revenue are divided by the years
+     covered (entry row 64); with no period stated they show "No period". Travel, sales overhead and marketing show the
+     figure used beside the figure built from their lines; a line with no direct entry shows "From lines", never "Agrees".
 
 © 2000–2026 Growth Enablement. All rights reserved.
 """
@@ -38,6 +41,8 @@ PLAIN = {"territories": "E9", "commission": "E28", "capacity": "E31", "cycle": "
 LINES = {"deal_size": (11, range(12, 14)), "salary": (15, range(16, 18)), "travel": (19, range(20, 27)),
          "sales_overhead": (41, range(42, 47)), "marketing": (48, range(49, 57))}
 SIZES = ["E7", "F7", "G7", "H7"]
+PERIOD, CHANNEL = "E64", "E65"         # scope of the company figures; read only by the model checks
+CHECK_ROWS = range(31, 38)
 COLS = ["C", "E", "F", "G", "H", "J", "K"]
 
 
@@ -64,6 +69,7 @@ def run(tmp_path_factory):
                 pass
     full_inputs = {(m["sheet"], m["cell"]): orig[(m["orig_sheet"], m["orig_cell"])]
                    for m in manifest["cell_map"] if m["role"] == "input" and (m["orig_sheet"], m["orig_cell"]) in orig}
+    full_inputs[(DE, PERIOD)] = 1          # the original's figures are for "last year"; no channel is named in the original
 
     variants: dict[str, dict] = {"full": {}}
     for k, cell in PLAIN.items():                                   # 1. a value missing
@@ -83,6 +89,10 @@ def run(tmp_path_factory):
     variants["bound:cycle"] = {(PB, "G7"): 1.0}                       # a 100% cycle reduction gives 0 months
     variants["facts_only"] = {(DE, "E12"): 1500, (DE, "E13"): 112_500_000}
     variants["consistent"] = {(DE, "E12"): 1500, (DE, "E13"): 112_500_000, (DE, "E15"): 116_850}   # data that agrees with itself
+    variants["period:none"] = {(DE, PERIOD): None}
+    variants["period:three"] = {(DE, PERIOD): 3, (DE, "E12"): 3 * 755, (DE, "E13"): 3 * 25_000_000}   # three years, same per year
+    variants["consistent:three"] = {(DE, PERIOD): 3, (DE, "E12"): 3 * 1500, (DE, "E13"): 3 * 112_500_000, (DE, "E15"): 116_850}
+    variants["built:all_entered"] = {(DE, "E19"): 47_500, (DE, "E41"): 10_800_000, (DE, "E48"): 3_700_000}   # direct = lines
     editable = []                                                   # 5. every unlocked cell, in the mode it governs
     wb0 = openpyxl.load_workbook(blank)
     for ws in wb0.worksheets:
@@ -110,7 +120,9 @@ def run(tmp_path_factory):
         for (s, c), v in changes.items():
             if v == "PERTURB":
                 cur = wb[s][c].value
-                if isinstance(cur, (int, float)) and cur:
+                if (s, c) == (DE, CHANNEL):
+                    v = "Test channel"
+                elif isinstance(cur, (int, float)) and cur:
                     v = cur * 1.07
                 else:   # a blank direct entry: enter a figure 1.5x the calculated value it replaces
                     v = 1.5 * {"E11": 75000, "E15": 87750, "E19": 47500, "E41": 10_800_000, "E48": 3_700_000}.get(c, 1)
@@ -149,6 +161,11 @@ def results(wbv):
                 if x is not None:
                     out[(s, f"{col}{r}")] = x
     return out
+
+
+def checks(wbv):
+    pb = wbv[PB]
+    return {f"{c}{r}": pb[f"{c}{r}"].value for r in [*CHECK_ROWS, CHECK_ROWS[-1] + 1] for c in "BCEFGH"}
 
 
 def oi(wbv, col="C"):
@@ -196,7 +213,8 @@ def test_unrelated_lines_stay_on_the_income_statement(run, name, still_calculate
             assert v[f"{col}{r}"].value == "Incomplete", f"{name}: {col}{r} = {v[f'{col}{r}'].value}"
 
 
-DIVISORS = {"zero:cycle": "E33", "zero:deal_size:E12": "E12"}   # the original formulas divide by these: 12 / cycle, revenue / contracts
+DIVISORS = {"zero:cycle": "E33", "zero:deal_size:E12": "E12",    # the original formulas divide by these: 12 / cycle, revenue / contracts
+            "zero:period": PERIOD}                               # the checks divide the company figures by the years covered
 
 
 @pytest.mark.parametrize("name", [n for n in [f"zero:{k}" for k in list(PLAIN) + list(LINES)] + [f"zero:size:{c}" for c in SIZES]
@@ -241,15 +259,24 @@ def test_every_editable_cell_is_an_input_that_drives_a_result(run):
     declared = ({(i["sheet"], i["cell"]) for i in run["manifest"]["inputs"]} | {(s["sheet"], s["cell"]) for s in run["manifest"]["scenario_size_cells"]}
                 | {(s["sheet"], s["cell"]) for s in run["manifest"]["snapshot_cells"]})
     assert set(run["editable"]) == declared
+    checks_only = {(i["sheet"], i["cell"]) for i in run["manifest"]["inputs"] if i.get("drives") == "checks"}
+    assert checks_only == {(DE, PERIOD), (DE, CHANNEL)}, checks_only
     inert = []
     for sheet, cell in run["editable"]:
         if sheet == CMP:
             continue                       # saved-run cells drive the Change column (test_saved_run_shows_what_moved)
-        base = results(run["vals"][f"perturb_base:{sheet}!{cell}"])
-        moved = results(run["vals"][f"perturb:{sheet}!{cell}"])
+        what = checks if (sheet, cell) in checks_only else results     # check-only inputs must move the checks
+        base = what(run["vals"][f"perturb_base:{sheet}!{cell}"])
+        moved = what(run["vals"][f"perturb:{sheet}!{cell}"])
         if base == moved:
             inert.append(f"{sheet}!{cell}")
     assert not inert, f"editable cells that drive nothing: {inert}"
+
+
+def test_scope_entries_change_no_result(run):
+    """Period and channel are read only by the checks: no result of the model moves when they change."""
+    for name in ("period:none", "period:three", f"perturb:{DE}!{PERIOD}", f"perturb:{DE}!{CHANNEL}"):
+        assert results(run["vals"]["full"]) == results(run["vals"][name]), name
 
 
 def test_protection_survives_recalculation(run):
@@ -290,8 +317,49 @@ def test_model_checks_show_both_sides(run):
 
 
 def test_model_checks_agree_when_data_agrees(run):
-    pb = run["vals"]["consistent"][PB]
-    assert [pb[f"H{r}"].value for r in range(31, 35)] == ["Agrees"] * 4
+    for name in ("consistent", "consistent:three"):
+        pb = run["vals"][name][PB]
+        assert [pb[f"H{r}"].value for r in range(31, 35)] == ["Agrees"] * 4, name
+
+
+def test_company_figures_are_compared_per_year(run):
+    """Three years of contracts and revenue, divided by three, give the same per-year figures as one year."""
+    one, three = run["vals"]["full"][PB], run["vals"]["period:three"][PB]
+    for r in (32, 33):
+        assert abs(three[f"E{r}"].value - one[f"E{r}"].value) < 1e-6, f"E{r}"
+        assert three[f"H{r}"].value == one[f"H{r}"].value == "Differs", f"H{r}"
+    assert "3 year(s)" in three["B38"].value and "1 year(s)" in one["B38"].value
+
+
+def test_no_period_shows_no_period(run):
+    pb = run["vals"]["period:none"][PB]
+    for r in (32, 33):
+        assert pb[f"E{r}"].value in (None, "") and pb[f"H{r}"].value == "No period", f"row {r}"
+    assert [pb[f"H{r}"].value for r in (31, 34)] == ["Differs", "Differs"]      # deal size and salary need no period
+    assert "period not stated" in pb["B38"].value
+
+
+def test_channel_is_stated_in_the_scope_line(run):
+    assert "channel: not stated" in run["vals"]["full"][PB]["B38"].value
+    assert "channel: Test channel" in run["vals"][f"perturb:{DE}!{CHANNEL}"][PB]["B38"].value
+
+
+def test_built_lines_show_both_sides(run):
+    """Travel, sales overhead and marketing: the figure used beside the figure built from its lines."""
+    full, direct, same = run["vals"]["full"][PB], run["vals"]["direct_overhead"][PB], run["vals"]["built:all_entered"][PB]
+    assert [full[f"H{r}"].value for r in (35, 36, 37)] == ["From lines"] * 3       # nothing entered directly: nothing to compare
+    assert [full[f"C{r}"].value for r in (35, 36, 37)] == [47_500, 10_800_000, 3_700_000]
+    assert (direct["C36"].value, direct["E36"].value, direct["F36"].value, direct["H36"].value) == (5_000_000, 10_800_000, -5_800_000, "Differs")
+    assert [same[f"H{r}"].value for r in (35, 36, 37)] == ["Agrees"] * 3
+
+
+def test_a_check_never_agrees_with_itself(run):
+    """With no direct entry, the figure used is the figure built from the lines; the check says so instead of "Agrees"."""
+    for name in ("missing:deal_size", "partial:salary:E16"):
+        pb = run["vals"][name][PB]
+        assert pb["H31" if "deal" in name else "H34"].value in ("Incomplete", "From lines"), name
+    v = run["vals"][f"perturb_base:{DE}!E16"][PB]                     # salary direct entry removed; built from base × load
+    assert v["H34"].value == "From lines"
 
 
 def test_company_figures_change_no_result(run):
